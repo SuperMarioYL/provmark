@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -371,6 +372,80 @@ func TestStamp_UnreadableLogLeavesSidecarIntact(t *testing.T) {
 	}
 	if review := runReviewCmd(t, dir); !strings.Contains(review, "a.go:2-2") {
 		t.Fatalf("review must still list the unreviewed agent region:\n%s", review)
+	}
+}
+
+func TestStamp_CorruptSidecarLeavesFileUntouched(t *testing.T) {
+	// Regression (v0.5.0): a corrupt sidecar's load error was discarded and
+	// provenance.Save overwrote the file with only the fresh stamps, losing every
+	// prior region and Reviewed decision.
+	dir := newTestRepo(t)
+	writeFile(t, dir, "a.go", "a\nAGENT\nc\n")
+	log := writeEvents(t, `{"file":"a.go","start_line":2,"end_line":2,"session_id":"s1"}`)
+	runStampCmd(t, dir, log)
+	runGit(t, dir, "add", "-A")
+	runGit(t, dir, "commit", "-q", "-m", "c1")
+
+	sidecar := filepath.Join(dir, ".provmark.json")
+	for name, corrupt := range map[string]string{
+		"conflict markers": "<<<<<<< HEAD\n{\"stamps\": []}\n=======\n{\"stamps\": []}\n>>>>>>> branch\n",
+		"truncated json":   "{\"stamps\": [{\"region\": {\"file\": \"a.go\"",
+	} {
+		t.Run(name, func(t *testing.T) {
+			if err := os.WriteFile(sidecar, []byte(corrupt), 0o644); err != nil {
+				t.Fatalf("corrupt sidecar: %v", err)
+			}
+			before := sha256.Sum256([]byte(corrupt))
+
+			writeFile(t, dir, "a.go", "a\nAGENT\nHUMAN-EDIT\n")
+			var out, errBuf bytes.Buffer
+			err := runStamp(dir, log, "claude-code", &out, &errBuf)
+			if err == nil {
+				t.Fatalf("stamp on a corrupt sidecar must fail, got stdout %q", out.String())
+			}
+			if !strings.Contains(err.Error(), ".provmark.json") {
+				t.Fatalf("error should name the sidecar: %v", err)
+			}
+			after, readErr := os.ReadFile(sidecar)
+			if readErr != nil {
+				t.Fatalf("read sidecar: %v", readErr)
+			}
+			if sha256.Sum256(after) != before {
+				t.Fatalf("corrupt sidecar must be left byte-identical:\nbefore:\n%s\nafter:\n%s", corrupt, after)
+			}
+		})
+	}
+}
+
+func TestStamp_ValidSidecarStillAccumulates(t *testing.T) {
+	// A valid prior sidecar keeps merging with fresh stamps after the fail-closed
+	// load change: prior agent stamps retain their session and review state.
+	dir := newTestRepo(t)
+	writeFile(t, dir, "a.go", "a\nAGENT\nc\n")
+	log1 := writeEvents(t, `{"file":"a.go","start_line":2,"end_line":2,"session_id":"s1"}`)
+	runStampCmd(t, dir, log1)
+	runGit(t, dir, "add", "-A")
+	runGit(t, dir, "commit", "-q", "-m", "c1")
+
+	writeFile(t, dir, "b.go", "x\nAGENT-B\n")
+	log2 := writeEvents(t, `{"file":"b.go","start_line":2,"end_line":2,"session_id":"s2"}`)
+	runStampCmd(t, dir, log2)
+
+	data, err := os.ReadFile(filepath.Join(dir, ".provmark.json"))
+	if err != nil {
+		t.Fatalf("read sidecar: %v", err)
+	}
+	for _, want := range []string{`"session_id": "s1"`, `"session_id": "s2"`} {
+		if !strings.Contains(string(data), want) {
+			t.Fatalf("sidecar should retain %s alongside the fresh stamp:\n%s", want, data)
+		}
+	}
+	var blameOut bytes.Buffer
+	if err := runBlame(dir, "a.go", &blameOut); err != nil {
+		t.Fatalf("runBlame: %v", err)
+	}
+	if !strings.Contains(blameOut.String(), "agent: s1 (claude-code)") {
+		t.Fatalf("blame must still report the prior agent region:\n%s", blameOut.String())
 	}
 }
 

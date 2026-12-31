@@ -184,12 +184,17 @@ func runStamp(dir, from, vendor string, stdout, stderr io.Writer) error {
 
 	// 3. Correlate, carry prior review decisions for unchanged regions,
 	//    retain prior stamps the fresh diff does not supersede, persist.
+	//    Load treats a missing sidecar as empty; any other error means the
+	//    sidecar exists but cannot be trusted, so overwriting it would discard
+	//    recorded provenance and review decisions.
+	prev, err := provenance.Load(absDir)
+	if err != nil {
+		return fmt.Errorf("cannot read %s; sidecar left untouched: %w", provenance.SidecarName, err)
+	}
 	pm := provenance.Build(git.HeadSHA(absDir), hunks, events)
 	agentCount, humanCount := countByKind(pm)
-	if prev, err := provenance.Load(absDir); err == nil {
-		provenance.MergeReviewState(prev, pm)
-		pm = provenance.Accumulate(prev, pm)
-	}
+	provenance.MergeReviewState(prev, pm)
+	pm = provenance.Accumulate(prev, pm)
 	if err := provenance.Save(absDir, pm); err != nil {
 		return err
 	}
