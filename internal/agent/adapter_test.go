@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -99,6 +100,66 @@ func TestParse_MissingLogIsUnreadable(t *testing.T) {
 	empty := writeLog(t, "sess.jsonl", `{"unrelated":true}`)
 	if _, err := a.Parse(empty); errors.Is(err, ErrLogUnreadable) {
 		t.Fatalf("an empty-but-readable log must not be ErrLogUnreadable: %v", err)
+	}
+}
+
+func TestParse_DirectoryAndScannerErrorAreUnreadable(t *testing.T) {
+	// Regression (v0.5.0): a directory passed to --from (EISDIR) and a log with
+	// an over-limit line (bufio.ErrTooLong) used to return plain errors, so stamp
+	// warned and continued with zero or partial events — rewriting recorded
+	// agent regions as reviewed human. Both are incomplete reads of an unreadable
+	// log and must wrap ErrLogUnreadable.
+	a := jsonlAdapter{vendor: "claude-code"}
+	if _, err := a.Parse(t.TempDir()); !errors.Is(err, ErrLogUnreadable) {
+		t.Fatalf("directory --from should wrap ErrLogUnreadable, got %v", err)
+	}
+
+	overLimit := writeLog(t, "longline.jsonl",
+		`{"file":"a.go","start_line":1,"end_line":2,"session_id":"s1"}`,
+		strings.Repeat("x", 5*1024*1024),
+	)
+	if _, err := a.Parse(overLimit); !errors.Is(err, ErrLogUnreadable) {
+		t.Fatalf("over-limit line should wrap ErrLogUnreadable, got %v", err)
+	}
+
+	// A fully read log with only unrecognised lines is the documented degrade,
+	// not an unreadable log.
+	unrecognised := writeLog(t, "sess.jsonl", `{"unrelated":true}`)
+	if _, err := a.Parse(unrecognised); errors.Is(err, ErrLogUnreadable) {
+		t.Fatalf("a readable log with no recognised events must not be ErrLogUnreadable: %v", err)
+	}
+}
+
+func TestParse_BOMPrefixedLogMatchesPlain(t *testing.T) {
+	// Regression (v0.5.0): U+FEFF is not Unicode whitespace, so a leading UTF-8
+	// BOM stayed on the first line, json.Unmarshal rejected it, and a one-event
+	// log degraded to all-human — stamping agent edits as reviewed human.
+	lines := []string{
+		`{"file":"main.go","start_line":4,"end_line":6,"session_id":"s1"}`,
+		`{"file":"util.go","start_line":1,"end_line":3,"session_id":"s1"}`,
+	}
+	plain := writeLog(t, "plain.jsonl", lines...)
+	bomPath := filepath.Join(t.TempDir(), "bom.jsonl")
+	if err := os.WriteFile(bomPath, []byte("\xef\xbb\xbf"+strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
+		t.Fatalf("write BOM log: %v", err)
+	}
+
+	a := jsonlAdapter{vendor: "claude-code"}
+	plainEvents, err := a.Parse(plain)
+	if err != nil {
+		t.Fatalf("Parse plain: %v", err)
+	}
+	bomEvents, err := a.Parse(bomPath)
+	if err != nil {
+		t.Fatalf("Parse BOM: %v", err)
+	}
+	if !reflect.DeepEqual(plainEvents, bomEvents) {
+		t.Fatalf("BOM log events = %+v, want %+v", bomEvents, plainEvents)
+	}
+	first := bomEvents[0]
+	if first.File != "main.go" || first.StartLine != 4 || first.EndLine != 6 ||
+		first.SessionID != "s1" || first.Vendor != "claude-code" {
+		t.Fatalf("first BOM event wrong: %+v", first)
 	}
 }
 

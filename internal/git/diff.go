@@ -102,7 +102,8 @@ func ParseDiff(diffText string) ([]Hunk, error) {
 }
 
 // parseDiffGitPath extracts the b/ path from a `diff --git a/x b/x` line. git
-// quotes paths containing spaces; the unquoted b-side is what we want.
+// quotes paths with non-ASCII or special bytes; the unquoted b-side is what we
+// want.
 func parseDiffGitPath(line string) string {
 	rest := strings.TrimPrefix(line, "diff --git ")
 	// rest = "a/<path> b/<path>" (possibly quoted)
@@ -110,15 +111,25 @@ func parseDiffGitPath(line string) string {
 	if len(parts) < 2 {
 		return ""
 	}
-	return unquotePath(strings.TrimPrefix(parts[1], "b/"))
+	return decodeDiffPath(parts[1])
 }
 
 // parseHeaderPath extracts the path from a `+++ b/<path>` (or `+++ /dev/null`)
 // line, which is more reliable than the diff --git line when paths are quoted.
 func parseHeaderPath(line string) string {
-	rest := strings.TrimPrefix(line, "+++ ")
-	rest = strings.TrimPrefix(rest, "b/")
-	return unquotePath(rest)
+	return decodeDiffPath(strings.TrimPrefix(line, "+++ "))
+}
+
+// decodeDiffPath turns a raw path token from a diff header into the repo-relative
+// name EditEvent.File carries. git quotes paths containing non-ASCII or special
+// bytes (`"b/\344\270\255.go"`) and appends a TAB to ---/+++ headers for paths
+// containing spaces (`b/foo bar.go\t`), so the token is unquoted and its
+// trailing TAB removed before the b/ side prefix is stripped.
+func decodeDiffPath(p string) string {
+	p = strings.TrimSuffix(p, "\t")
+	p = unquotePath(p)
+	p = strings.TrimSuffix(p, "\t")
+	return strings.TrimPrefix(p, "b/")
 }
 
 // parseHunkHeader returns the old-side start/count and the new-file (1-based,

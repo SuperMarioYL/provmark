@@ -1,9 +1,10 @@
 #!/usr/bin/env sh
 # provmark pre-commit hook template.
 #
-# `provmark init` installs a hook based on this script into
-# .git/hooks/pre-commit, baking in the absolute path of the provmark binary it
-# was run from (falling back to a provmark on PATH if that binary later moves).
+# `provmark init` installs a hook based on this script into the hooks directory
+# git runs for the repository (the common .git/hooks path in a linked worktree),
+# baking in the absolute path of the provmark binary it was run from (falling
+# back to a provmark on PATH if that binary later moves).
 #
 # The hook is deliberately non-blocking: it prints the unreviewed agent regions
 # to stderr and always exits 0, so a commit is never refused — a blocking gate is

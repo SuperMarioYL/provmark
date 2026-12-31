@@ -10,8 +10,9 @@
 // real formats. A readable log with unrecognised content degrades gracefully:
 // it yields the events it recovered or none, plus an error the caller turns
 // into a warning, so `provmark stamp` still produces an all-human provenance
-// map. A log that cannot be opened at all wraps ErrLogUnreadable, which callers
-// treat as fatal — an unreadable path says nothing about who wrote the code.
+// map. A log that cannot be opened or read to completion (missing path,
+// non-regular path, scanner error) wraps ErrLogUnreadable, which callers treat
+// as fatal — an unreadable path says nothing about who wrote the code.
 package agent
 
 import (
@@ -45,16 +46,17 @@ type Adapter interface {
 	// readable log with no recognisable content is not fatal for stamping:
 	// return the events that could be recovered plus a non-nil error so callers
 	// can warn and fall back to all-human attribution. A log that could not be
-	// opened at all wraps ErrLogUnreadable instead — callers must not treat an
-	// unreadable path as evidence of anything.
+	// opened or read to completion wraps ErrLogUnreadable instead — callers must
+	// not treat an unreadable path as evidence of anything.
 	Parse(sessionLogPath string) ([]EditEvent, error)
 }
 
-// ErrLogUnreadable marks a session log that could not be opened (wrong --from
-// path, permission error). It is a configuration error, distinct from a log
-// that was read but carried no recognisable events: falling back to all-human
-// attribution on an unreadable path would fabricate human authorship for
-// whatever the agent just wrote. Callers test for it with errors.Is.
+// ErrLogUnreadable marks a session log that could not be opened or read
+// (wrong --from path, permission error, directory, read failure). It is a
+// configuration error, distinct from a log that was read to completion but
+// carried no recognisable events: falling back to all-human attribution on an
+// unreadable path would fabricate human authorship for whatever the agent just
+// wrote. Callers test for it with errors.Is.
 var ErrLogUnreadable = errors.New("agent: session log unreadable")
 
 // jsonlAdapter is the shared neutral-JSONL parser. Each adapter is a thin
@@ -81,12 +83,25 @@ func (a jsonlAdapter) Parse(sessionLogPath string) ([]EditEvent, error) {
 	}
 	defer f.Close()
 
+	// A directory (or any other non-regular path) can be opened but never read
+	// as a session log. Treat it as unreadable rather than as an empty log, so
+	// stamp aborts instead of degrading to all-human attribution.
+	info, err := f.Stat()
+	if err != nil {
+		return nil, fmt.Errorf("%w: %s log %q: %w", ErrLogUnreadable, a.vendor, sessionLogPath, err)
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%w: %s log %q is not a regular file", ErrLogUnreadable, a.vendor, sessionLogPath)
+	}
+
 	var events []EditEvent
 	var skipped int
 	scanner := bufio.NewScanner(f)
 	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
 	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
+		// A leading UTF-8 BOM is not Unicode whitespace, so TrimSpace leaves it
+		// attached to the first line and json.Unmarshal rejects the event.
+		line := strings.TrimSpace(strings.TrimPrefix(scanner.Text(), "\ufeff"))
 		if line == "" {
 			continue
 		}
@@ -105,7 +120,10 @@ func (a jsonlAdapter) Parse(sessionLogPath string) ([]EditEvent, error) {
 		events = append(events, ev)
 	}
 	if err := scanner.Err(); err != nil {
-		return events, fmt.Errorf("agent: read %s session log: %w", a.vendor, err)
+		// A read that stopped early (over-limit line, mid-file I/O error) is an
+		// incomplete log, not a fully read log with no events: callers must not
+		// treat it as the documented all-human degrade.
+		return events, fmt.Errorf("%w: %s log %q: %w", ErrLogUnreadable, a.vendor, sessionLogPath, err)
 	}
 	if len(events) == 0 {
 		return nil, fmt.Errorf("agent: %s log %q yielded no edit events (%d unrecognised lines); "+

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -73,6 +74,56 @@ func runReviewCmd(t *testing.T, dir string) string {
 		t.Fatalf("runReview: %v", err)
 	}
 	return out.String()
+}
+
+// sidecarStamp mirrors the JSON fields tests assert on in .provmark.json.
+type sidecarStamp struct {
+	Region struct {
+		File  string `json:"file"`
+		Start int    `json:"start"`
+		End   int    `json:"end"`
+	} `json:"region"`
+	AuthorKind string `json:"author_kind"`
+	SessionID  string `json:"session_id"`
+	Reviewed   bool   `json:"reviewed"`
+}
+
+func readSidecar(t *testing.T, dir string) []sidecarStamp {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(dir, ".provmark.json"))
+	if err != nil {
+		t.Fatalf("read sidecar: %v", err)
+	}
+	var pm struct {
+		Stamps []sidecarStamp `json:"stamps"`
+	}
+	if err := json.Unmarshal(data, &pm); err != nil {
+		t.Fatalf("parse sidecar: %v\n%s", err, data)
+	}
+	return pm.Stamps
+}
+
+// blameKindAt returns the author-kind column for one line of provmark blame output.
+func blameKindAt(t *testing.T, out string, line int) string {
+	t.Helper()
+	for _, l := range strings.Split(out, "\n") {
+		fields := strings.Fields(l)
+		if len(fields) >= 2 && fields[0] == strconv.Itoa(line) {
+			return fields[1]
+		}
+	}
+	return ""
+}
+
+// writeEventsWithBOM writes the JSONL session log with a leading UTF-8 BOM.
+func writeEventsWithBOM(t *testing.T, lines ...string) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "session-bom.jsonl")
+	body := "\xef\xbb\xbf" + strings.Join(lines, "\n") + "\n"
+	if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return p
 }
 
 func TestStampReviewMarkBlame_HappyPath(t *testing.T) {
@@ -508,6 +559,204 @@ func TestStamp_ValidSidecarStillAccumulates(t *testing.T) {
 	}
 }
 
+func TestStamp_SpaceAndNonASCIIPathsAttributed(t *testing.T) {
+	// Regression (v0.5.0): git appends a TAB to ---/+++ headers for paths with
+	// spaces and octal-quotes non-ASCII paths; trim-before-unquote left Hunk.File
+	// as "foo bar.go\t" or `"b/中文.go"`, so agent events never matched and those
+	// files were stamped human/reviewed with blame showing "-".
+	dir := t.TempDir()
+	files := []string{"a.go", "foo bar.go", "中文.go"}
+	for _, name := range files {
+		writeFile(t, dir, name, "l1\nl2\nl3\n")
+	}
+	runGit(t, dir, "init", "-q")
+	runGit(t, dir, "config", "user.email", "test@example.com")
+	runGit(t, dir, "config", "user.name", "Test")
+	runGit(t, dir, "add", "-A")
+	runGit(t, dir, "commit", "-q", "-m", "init")
+
+	for _, name := range files {
+		writeFile(t, dir, name, "l1\nAGENT\nl3\n")
+	}
+	log := writeEvents(t,
+		`{"file":"a.go","start_line":2,"end_line":2,"session_id":"sa"}`,
+		`{"file":"foo bar.go","start_line":2,"end_line":2,"session_id":"sf"}`,
+		`{"file":"中文.go","start_line":2,"end_line":2,"session_id":"sz"}`,
+	)
+	runStampCmd(t, dir, log)
+
+	stamps := readSidecar(t, dir)
+	byFile := make(map[string]sidecarStamp, len(stamps))
+	for _, s := range stamps {
+		byFile[s.Region.File] = s
+	}
+	for file, session := range map[string]string{"a.go": "sa", "foo bar.go": "sf", "中文.go": "sz"} {
+		s, ok := byFile[file]
+		if !ok {
+			t.Fatalf("sidecar has no stamp keyed %q: %+v", file, stamps)
+		}
+		if s.AuthorKind != "agent" || s.Reviewed || s.SessionID != session {
+			t.Fatalf("%s stamp = %+v, want agent/unreviewed/%s", file, s, session)
+		}
+	}
+
+	review := runReviewCmd(t, dir)
+	if !strings.Contains(review, "foo bar.go:2-2") || !strings.Contains(review, "中文.go:2-2") {
+		t.Fatalf("review must list the space and non-ASCII agent regions:\n%s", review)
+	}
+
+	for _, tc := range []struct{ file, session string }{
+		{"foo bar.go", "sf"},
+		{"中文.go", "sz"},
+	} {
+		var blameOut bytes.Buffer
+		if err := runBlame(dir, tc.file, &blameOut); err != nil {
+			t.Fatalf("runBlame(%q): %v", tc.file, err)
+		}
+		if kind := blameKindAt(t, blameOut.String(), 2); kind != "agent" {
+			t.Fatalf("blame %q line 2 = %q, want agent:\n%s", tc.file, kind, blameOut.String())
+		}
+		if !strings.Contains(blameOut.String(), "agent: "+tc.session+" (claude-code)") {
+			t.Fatalf("blame %q must show the session detail:\n%s", tc.file, blameOut.String())
+		}
+	}
+
+	for _, target := range []string{"foo bar.go:2-2", "中文.go:2-2"} {
+		var markOut bytes.Buffer
+		if err := runMark(dir, target, &markOut); err != nil {
+			t.Fatalf("runMark(%q): %v", target, err)
+		}
+		if !strings.Contains(markOut.String(), "marked 1") {
+			t.Fatalf("runMark(%q) should report 1 marked:\n%s", target, markOut.String())
+		}
+	}
+	review = runReviewCmd(t, dir)
+	if !strings.Contains(review, "a.go:2-2") ||
+		strings.Contains(review, "foo bar.go") || strings.Contains(review, "中文.go") {
+		t.Fatalf("a.go control must stay unreviewed while the other files are marked:\n%s", review)
+	}
+}
+
+func TestStamp_UntrackedAndStagedNonASCIIFileSameFile(t *testing.T) {
+	// Regression (v0.5.0): untracked enumeration uses the raw repo-relative name
+	// while `git diff` headers octal-quote non-ASCII paths. Before decoding, the
+	// same 中文.go stamped once untracked and once staged produced two different
+	// keys ("中文.go" and `"b/中文.go"`).
+	dir := newTestRepo(t)
+	writeFile(t, dir, "中文.go", "l1\nl2\nl3\n")
+	log := writeEvents(t, `{"file":"中文.go","start_line":1,"end_line":3,"session_id":"s1"}`)
+
+	runStampCmd(t, dir, log)
+	runGit(t, dir, "add", "中文.go")
+	runStampCmd(t, dir, log)
+
+	stamps := readSidecar(t, dir)
+	matching := 0
+	for _, s := range stamps {
+		if s.Region.File == "中文.go" {
+			matching++
+		}
+		if strings.Contains(s.Region.File, "b/") || strings.Contains(s.Region.File, `"`) {
+			t.Fatalf("sidecar key was not decoded to the repo-relative path: %q", s.Region.File)
+		}
+	}
+	if matching != 1 {
+		t.Fatalf("want exactly one stamp keyed %q, got %+v", "中文.go", stamps)
+	}
+}
+
+func TestStamp_UnreadableReadLeavesSidecarIntact(t *testing.T) {
+	// Regression (v0.5.0): a directory --from (EISDIR) or a log with an
+	// over-limit line returned a plain error that stamp downgraded to a warning;
+	// the fresh diff then stamped the prior agent line human/reviewed and review
+	// reported clean.
+	dir := newTestRepo(t)
+	writeFile(t, dir, "a.go", "a\nAGENT\nc\n")
+	log := writeEvents(t, `{"file":"a.go","start_line":2,"end_line":2,"session_id":"s1"}`)
+	runStampCmd(t, dir, log)
+	runGit(t, dir, "add", "-A")
+	runGit(t, dir, "commit", "-q", "-m", "c1")
+
+	writeFile(t, dir, "a.go", "a\nAGENT-V2\nc\n")
+	sidecarPath := filepath.Join(dir, ".provmark.json")
+	before, err := os.ReadFile(sidecarPath)
+	if err != nil {
+		t.Fatalf("read sidecar: %v", err)
+	}
+	beforeSum := sha256.Sum256(before)
+
+	longLine := filepath.Join(t.TempDir(), "longline.jsonl")
+	body := `{"file":"a.go","start_line":2,"end_line":2,"session_id":"s1"}` + "\n" +
+		strings.Repeat("x", 5*1024*1024) + "\n"
+	if err := os.WriteFile(longLine, []byte(body), 0o644); err != nil {
+		t.Fatalf("write long log: %v", err)
+	}
+
+	for name, from := range map[string]string{
+		"directory":       t.TempDir(),
+		"over-limit line": longLine,
+	} {
+		t.Run(name, func(t *testing.T) {
+			var out, errBuf bytes.Buffer
+			err := runStamp(dir, from, "claude-code", &out, &errBuf)
+			if err == nil {
+				t.Fatalf("stamp --from %s must fail, got stdout %q", name, out.String())
+			}
+			if !strings.Contains(err.Error(), "unreadable") || !strings.Contains(err.Error(), "sidecar left untouched") {
+				t.Fatalf("error should report an unreadable log and that the sidecar was untouched: %v", err)
+			}
+			after, readErr := os.ReadFile(sidecarPath)
+			if readErr != nil {
+				t.Fatalf("read sidecar: %v", readErr)
+			}
+			if sha256.Sum256(after) != beforeSum {
+				t.Fatalf("sidecar must be left byte-identical:\nbefore:\n%s\nafter:\n%s", before, after)
+			}
+		})
+	}
+	if review := runReviewCmd(t, dir); !strings.Contains(review, "a.go:2-2") {
+		t.Fatalf("review must still list the prior agent region:\n%s", review)
+	}
+}
+
+func TestStamp_BOMPrefixedLogRecordsAgent(t *testing.T) {
+	// Regression (v0.5.0): a UTF-8 BOM kept the first JSONL line from decoding,
+	// so the log looked empty and stamp degraded to all-human — recording an
+	// agent edit as reviewed human and dropping any prior agent stamp for it.
+	dir := newTestRepo(t)
+	writeFile(t, dir, "a.go", "a\nAGENT\nc\n")
+	log := writeEventsWithBOM(t, `{"file":"a.go","start_line":2,"end_line":2,"session_id":"s1"}`)
+	runStampCmd(t, dir, log)
+
+	stamps := readSidecar(t, dir)
+	if len(stamps) != 1 || stamps[0].Region.File != "a.go" ||
+		stamps[0].Region.Start != 2 || stamps[0].Region.End != 2 {
+		t.Fatalf("BOM log should stamp a.go:2-2, got %+v", stamps)
+	}
+	if stamps[0].AuthorKind != "agent" || stamps[0].Reviewed || stamps[0].SessionID != "s1" {
+		t.Fatalf("BOM log stamp = %+v, want agent/unreviewed/s1", stamps[0])
+	}
+	if review := runReviewCmd(t, dir); !strings.Contains(review, "a.go:2-2") {
+		t.Fatalf("review must list the BOM log's agent region:\n%s", review)
+	}
+
+	// A prior agent sidecar must survive a BOM-log re-stamp: the BOM log still
+	// carries the agent event rather than degrading to all-human.
+	runGit(t, dir, "add", "-A")
+	runGit(t, dir, "commit", "-q", "-m", "c1")
+	writeFile(t, dir, "a.go", "a\nAGENT-V2\nc\n")
+	runStampCmd(t, dir, log)
+	for _, s := range readSidecar(t, dir) {
+		if s.Region.File == "a.go" && s.Region.Start == 2 && s.Region.End == 2 {
+			if s.AuthorKind != "agent" || s.Reviewed || s.SessionID != "s1" {
+				t.Fatalf("prior agent region was overwritten by the BOM log: %+v", s)
+			}
+			return
+		}
+	}
+	t.Fatalf("a.go:2-2 missing from sidecar after BOM re-stamp: %+v", readSidecar(t, dir))
+}
+
 // buildProvmark compiles the command under test. The pre-commit hook shells out
 // to the real binary, so the hook test cannot run without one.
 func buildProvmark(t *testing.T) string {
@@ -560,6 +809,80 @@ func TestInit_PreCommitHookWarnsAndNeverBlocks(t *testing.T) {
 	}
 	if !strings.Contains(stderr, "a.go:2-2") {
 		t.Fatalf("hook must warn with the unreviewed agent region:\n%s", stderr)
+	}
+}
+
+// runHookAt executes a hook script at hookPath with dir as its working tree.
+func runHookAt(t *testing.T, hookPath, dir string) (stderr string, exitOK bool) {
+	t.Helper()
+	cmd := exec.Command("sh", hookPath)
+	cmd.Dir = dir
+	var errBuf bytes.Buffer
+	cmd.Stderr = &errBuf
+	err := cmd.Run() // must run before reading errBuf
+	return errBuf.String(), err == nil
+}
+
+func TestInit_WorktreeInstallsHookInCommonGitDir(t *testing.T) {
+	// Regression (v0.5.0): in a linked worktree .git is a file; the old resolver
+	// kept the leading space and trailing newline from "gitdir: <path>" and
+	// wrote into a per-worktree path git never runs, while init reported success.
+	// Git executes hooks from the common git directory, so init must resolve
+	// that path and the commit-time warning must actually fire in the worktree.
+	dir := newTestRepo(t)
+	wt := filepath.Join(t.TempDir(), "wt")
+	runGit(t, dir, "worktree", "add", "-q", "-b", "wt", wt)
+
+	bin := buildProvmark(t)
+	var initOut bytes.Buffer
+	if err := runInit(wt, bin, &initOut); err != nil {
+		t.Fatalf("runInit in worktree: %v", err)
+	}
+
+	commonHook := filepath.Join(dir, ".git", "hooks", "pre-commit")
+	info, err := os.Stat(commonHook)
+	if err != nil {
+		t.Fatalf("common pre-commit hook not installed at %s: %v", commonHook, err)
+	}
+	if info.Mode()&0o111 == 0 {
+		t.Fatalf("installed hook %s is not executable (mode %v)", commonHook, info.Mode())
+	}
+	resolvedHook, err := filepath.EvalSymlinks(commonHook)
+	if err != nil {
+		t.Fatalf("resolve hook path: %v", err)
+	}
+	if !strings.Contains(initOut.String(), resolvedHook) && !strings.Contains(initOut.String(), commonHook) {
+		t.Fatalf("init should print the resolved common hook path %s:\n%s", resolvedHook, initOut.String())
+	}
+
+	// The old resolver created a stray directory tree under the worktree.
+	var stray []string
+	if err := filepath.WalkDir(wt, func(path string, d os.DirEntry, err error) error {
+		if err == nil && path != wt && d.IsDir() {
+			stray = append(stray, path)
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("walk worktree: %v", err)
+	}
+	if len(stray) > 0 {
+		t.Fatalf("worktree has stray directories: %v", stray)
+	}
+
+	writeFile(t, wt, "a.go", "a\nAGENT\nc\n")
+	log := writeEvents(t, `{"file":"a.go","start_line":2,"end_line":2,"session_id":"s1"}`)
+	runStampCmd(t, wt, log)
+	runGit(t, wt, "add", "-A")
+
+	commit := exec.Command("git", "-C", wt, "commit", "-m", "c1")
+	var commitOut, commitErr bytes.Buffer
+	commit.Stdout = &commitOut
+	commit.Stderr = &commitErr
+	if err := commit.Run(); err != nil {
+		t.Fatalf("git commit in worktree: %v\nstdout: %s\nstderr: %s", err, commitOut.String(), commitErr.String())
+	}
+	if !strings.Contains(commitErr.String(), "a.go:2-2") || !strings.Contains(commitErr.String(), "review --mark") {
+		t.Fatalf("worktree commit hook must warn with the region and the review --mark hint:\n%s", commitErr.String())
 	}
 }
 

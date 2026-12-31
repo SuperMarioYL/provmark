@@ -124,6 +124,54 @@ index 01f84f8..cb5a892 100644
 	}
 }
 
+func TestParseDiff_QuotedAndSpacePaths(t *testing.T) {
+	// Regression (v0.5.0): git quotes non-ASCII paths as octal escapes and
+	// appends a TAB to ---/+++ headers for paths containing spaces. Stripping
+	// the b/ prefix before unquoting and never trimming the TAB left Hunk.File
+	// as `"b/\344..."` or "foo bar.go\t", so it no longer matched the
+	// repo-relative name EditEvent.File carries.
+	diff := "diff --git a/a.go b/a.go\n" +
+		"--- a/a.go\n" +
+		"+++ b/a.go\n" +
+		"@@ -1 +1 @@\n" +
+		"-a\n" +
+		"+A\n" +
+		"diff --git a/foo bar.go b/foo bar.go\n" +
+		"--- a/foo bar.go\t\n" +
+		"+++ b/foo bar.go\t\n" +
+		"@@ -1 +1 @@\n" +
+		"-a\n" +
+		"+A\n" +
+		"diff --git \"a/\\344\\270\\255\\346\\226\\207.go\" \"b/\\344\\270\\255\\346\\226\\207.go\"\n" +
+		"--- \"a/\\344\\270\\255\\346\\226\\207.go\"\n" +
+		"+++ \"b/\\344\\270\\255\\346\\226\\207.go\"\n" +
+		"@@ -1 +1 @@\n" +
+		"-a\n" +
+		"+A\n"
+	hunks, err := ParseDiff(diff)
+	if err != nil {
+		t.Fatalf("ParseDiff: %v", err)
+	}
+	want := []Hunk{
+		{File: "a.go", StartLine: 1, EndLine: 1, OldStart: 1, OldCount: 1},
+		{File: "foo bar.go", StartLine: 1, EndLine: 1, OldStart: 1, OldCount: 1},
+		{File: "中文.go", StartLine: 1, EndLine: 1, OldStart: 1, OldCount: 1},
+	}
+	if !reflect.DeepEqual(hunks, want) {
+		t.Fatalf("got %+v, want %+v", hunks, want)
+	}
+
+	if got := parseDiffGitPath(`diff --git "a/\344\270\255\346\226\207.go" "b/\344\270\255\346\226\207.go"`); got != "中文.go" {
+		t.Fatalf("parseDiffGitPath quoted path = %q, want %q", got, "中文.go")
+	}
+	if got := parseHeaderPath(`+++ "b/\344\270\255\346\226\207.go"`); got != "中文.go" {
+		t.Fatalf("parseHeaderPath quoted path = %q, want %q", got, "中文.go")
+	}
+	if got := parseHeaderPath("+++ b/foo bar.go\t"); got != "foo bar.go" {
+		t.Fatalf("parseHeaderPath space path = %q, want %q", got, "foo bar.go")
+	}
+}
+
 func TestParseDiff_RecordsOldSideRange(t *testing.T) {
 	// A hunk header carries both sides; the old-side range is what lets
 	// provenance translate retained prior regions through an insertion's line
