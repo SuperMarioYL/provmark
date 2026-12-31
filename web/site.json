@@ -173,8 +173,8 @@
           "en": "Usage"
         },
         "body": {
-          "zh": "实际输入事件每行格式为 `{\"file\":\"app.go\",\"start_line\":18,\"end_line\":18,\"session_id\":\"session-1\",\"vendor\":\"claude-code\"}`。范围为当前文件的一起始、包含结尾的行号；根据 review 的实际输出选择 mark 区间。",
-          "en": "Each event is `{\"file\":\"app.go\",\"start_line\":18,\"end_line\":18,\"session_id\":\"session-1\",\"vendor\":\"claude-code\"}`. Ranges use one-based inclusive lines in the current file. Choose mark ranges from actual review output."
+          "zh": "每行事件是一个 JSON 对象，包含 `file`、`start_line`、`end_line`、`session_id` 与 `vendor` 字段。范围为当前文件的一起始、包含结尾的行号；根据 review 的实际输出选择 mark 区间。",
+          "en": "Each event is one JSON object with `file`, `start_line`, `end_line`, `session_id` and `vendor` fields. Ranges use one-based inclusive lines in the current file. Choose mark ranges from actual review output."
         },
         "code": "./bin/provmark stamp --from events.jsonl --vendor claude-code --dir .\n./bin/provmark blame app.go --dir .\n./bin/provmark review --dir .\n./bin/provmark review --mark app.go:18-18 --dir ."
       },
