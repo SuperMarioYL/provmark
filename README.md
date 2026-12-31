@@ -9,7 +9,7 @@
 
 **根据提供的 Agent 编辑日志标记 Git diff 区域，在 blame 旁展示来源，并保存审阅状态。**
 
-`v0.4.0` · `Go 1.24+ / Git` · [MIT](LICENSE)
+`v0.5.0` · `Go 1.24+ / Git` · [MIT](LICENSE)
 
 [Website](https://provmark.lei6393.com) · [Demo record](docs/demo-results.json)
 
@@ -56,9 +56,9 @@ python3 examples/presentation-demo.py
 ./bin/provmark stamp --from events.jsonl --vendor claude-code --dir .
 ./bin/provmark blame app.go --dir .
 ./bin/provmark review --dir .
-./bin/provmark review --mark app.go:15-17 --dir .
+./bin/provmark review --mark app.go:18-18 --dir .
 ```
-实际输入事件每行格式为 `{"file":"app.go","start_line":15,"end_line":17,"session_id":"session-1","vendor":"claude-code"}`。范围为当前文件的一起始、包含结尾的行号；根据 review 的实际输出选择 mark 区间。
+实际输入事件每行格式为 `{"file":"app.go","start_line":18,"end_line":18,"session_id":"session-1","vendor":"claude-code"}`。范围为当前文件的一起始、包含结尾的行号；根据 review 的实际输出选择 mark 区间。
 
 ## 实际 Demo
 
@@ -95,23 +95,24 @@ no unreviewed agent regions — clean to commit
   <source media="(max-width: 640px) and (prefers-color-scheme: dark)" srcset="assets/presentation/integrations-mobile-dark.svg">
   <source media="(max-width: 640px)" srcset="assets/presentation/integrations-mobile-light.svg">
   <source media="(prefers-color-scheme: dark)" srcset="assets/presentation/integrations-dark.svg">
-  <img src="assets/presentation/integrations-light.svg" width="1000" alt="vendor 可选 claude-code、deepseek-coder、qwen-coder，但名称表示注册的解析器，不证明已直接兼容其所有原生会话格式。init 安装 pre-commit 钩子：提交时列出未审阅的 agent 区域，且从不阻断提交。">
+  <img src="assets/presentation/integrations-light.svg" width="1000" alt="vendor 可选 claude-code、deepseek-coder、qwen-coder，但名称表示注册的解析器，不证明已直接兼容其所有原生会话格式。init 通过 git 解析 hooks 目录（linked worktree 也写入公共 hooks 目录）并安装 pre-commit 钩子：提交时列出未审阅的 agent 区域，且从不阻断提交。">
 </picture>
 
-vendor 可选 claude-code、deepseek-coder、qwen-coder，但名称表示注册的解析器，不证明已直接兼容其所有原生会话格式。init 安装 pre-commit 钩子：提交时列出未审阅的 agent 区域，且从不阻断提交。
+vendor 可选 claude-code、deepseek-coder、qwen-coder，但名称表示注册的解析器，不证明已直接兼容其所有原生会话格式。init 通过 git 解析 hooks 目录（linked worktree 也写入公共 hooks 目录）并安装 pre-commit 钩子：提交时列出未审阅的 agent 区域，且从不阻断提交。
 
 
 
 ## 配置
 
-`--dir` 指定仓库，`--from` 指向事件日志，`--vendor` 选择解析器。stamp 覆盖 HEAD 后的已暂存与未暂存修改、未跟踪的新文件，以及无提交仓库中的已暂存内容；侧车中的 commit_sha 表示 diff 基线。重新盖章时会保留未被新 diff 覆盖区域的既有记录与审阅状态，使已提交区域在 blame 中不丢失归属；被新 diff 重盖的行从旧区域中裁掉，整段被重盖时旧记录被替换，因此 blame 与 review 对同一侧车给出一致结论。
+`--dir` 指定仓库，`--from` 指向事件日志，`--vendor` 选择解析器。stamp 覆盖 HEAD 后的已暂存与未暂存修改、未跟踪的新文件，以及无提交仓库中的已暂存内容；侧车中的 commit_sha 表示 diff 基线。重新盖章时会保留未被新 diff 覆盖区域的既有记录与审阅状态，使已提交区域在 blame 中不丢失归属；插入导致行号移动时，保留区域按 diff 偏移换算到新坐标；被新 diff 重盖的行从旧区域中裁掉，整段被重盖时旧记录被替换，因此 blame 与 review 对同一侧车给出一致结论。侧车无法解析或读取时 stamp 直接报错并保持原文件不变。
 
 ## 路线图与范围
 
 当前可盖章、展示 blame、持久化审阅标记，并在提交时提示未审阅的 agent 区域。更强的原生日志适配仍需继续验证；密码学来源证明和阻断提交不在当前能力内。
 
 - 标记粒度是 diff hunk（零上下文，恰好为改动的行）；不是对每个字符的独立作者证明。
-- 可读但无法识别的日志会让 hunk 默认 human，不能把该标签当作已验证的人类作者；`--from` 路径无法打开时 stamp 直接报错，不改动侧车。
+- 可读但无法识别的日志会让 hunk 默认 human，不能把该标签当作已验证的人类作者；`--from` 路径无法打开或完整读取（不存在、目录、读取错误）时 stamp 直接报错，不改动侧车。
+- 侧车 `.provmark.json` 无法解析时 stamp 直接报错，不覆盖已有记录。
 
 ![Terminal recording](assets/demo.gif) · [Recording script](docs/demo.tape)
 

@@ -49,9 +49,11 @@ Claude Code, DeepSeek-Coder and Qwen-Coder have **not** been independently
 confirmed as of this build. provmark's adapters (`internal/agent/adapter.go`)
 therefore parse a **documented neutral JSONL contract** (one
 `EditEvent{file,start_line,end_line,session_id,vendor}` per line) and **degrade
-gracefully**: an unrecognised or missing log yields no events and a warning,
-and `provmark stamp` still produces an all-human provenance map rather than
-failing.
+gracefully** when a readable log carries no recognised events: it yields no
+events and a warning, and `provmark stamp` still produces an all-human
+provenance map rather than failing. A log path that cannot be opened or read to
+completion (missing file, directory, read error) is a configuration error:
+stamp fails and leaves the sidecar untouched.
 
 This means the absorption probe is **open, not closed**: no substrate has been
 shown to emit native edit-level attribution, so the neutral-standard thesis

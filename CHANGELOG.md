@@ -4,6 +4,40 @@ All notable changes to provmark are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.0] - 2027-01-01
+
+### Fixed
+
+- **Diff paths containing spaces or non-ASCII characters keep their
+  attribution.** Path headers are unquoted and the trailing TAB stripped before
+  the `b/` prefix is removed, so `foo bar.go` and `中文.go` resolve to the same
+  repo-relative path as the agent edit events. Previously those files were
+  stamped human and `blame` rendered `-` for every line.
+- **A corrupt or unreadable sidecar fails `stamp` instead of being
+  overwritten.** A parse or read error on `.provmark.json` was discarded, so a
+  re-stamp replaced recorded provenance and review decisions with fresh stamps.
+  Stamp now returns an error naming the sidecar and leaves it byte-identical; a
+  missing sidecar still starts from an empty map.
+- **Session-log read failures abort `stamp` instead of degrading to all-human.**
+  A directory passed to `--from`, a line over the scanner limit or a mid-file
+  read error is now treated as unreadable: stamp fails and leaves the sidecar
+  untouched. A log read to completion with no recognisable events still warns
+  and degrades to all-human, and omitting `--from` is unchanged.
+- **`provmark init` installs a hook git actually runs in linked worktrees.** The
+  hooks directory is resolved through `git rev-parse --git-path hooks`, so a
+  worktree writes the executable hook into the common `.git/hooks` directory
+  instead of a malformed path under the worktree.
+- **Retained regions follow line shifts after insertions.** On a re-stamp, prior
+  regions the fresh diff did not re-stamp are translated through the diff's
+  old-to-new line offsets before being trimmed against the fresh regions
+  (regions mapped past EOF are dropped). After lines are inserted above a
+  committed agent region, `blame` and `review` now point at the real lines
+  instead of stale coordinates.
+- **A leading UTF-8 BOM in a JSONL session log no longer drops the first
+  event.** The BOM is stripped before decoding, so a BOM-prefixed log yields the
+  same events as a plain one instead of degrading to all-human and erasing
+  prior agent stamps.
+
 ## [0.4.0] - 2026-11-27
 
 ### Fixed

@@ -10,7 +10,7 @@
   },
   "meta": {
     "visual_profile": "neon-particle",
-    "content_version": "0.4.0",
+    "content_version": "0.5.0",
     "demo_source": "docs/demo-results.json"
   },
   "hero": {
@@ -149,8 +149,8 @@
           "en": "Capabilities and integration"
         },
         "body": {
-          "zh": "vendor 可选 claude-code、deepseek-coder、qwen-coder，但名称表示注册的解析器，不证明已直接兼容其所有原生会话格式。init 提供 pre-commit 钩子安装入口，当前审阅模式不阻断提交。",
-          "en": "vendor selects claude-code, deepseek-coder or qwen-coder parsers; the names do not prove compatibility with every native session format. init installs a pre-commit hook, while current review behavior does not block commits."
+          "zh": "vendor 可选 claude-code、deepseek-coder、qwen-coder，但名称表示注册的解析器，不证明已直接兼容其所有原生会话格式。init 通过 git 解析 hooks 目录（linked worktree 也写入公共 hooks 目录）并安装 pre-commit 钩子，提交时列出未审阅的 agent 区域且从不阻断提交。",
+          "en": "vendor selects claude-code, deepseek-coder or qwen-coder parsers; the names do not prove compatibility with every native session format. init resolves the hooks directory through git (writing to the common hooks directory in a linked worktree) and installs a pre-commit hook that lists unreviewed agent regions at commit time without blocking commits."
         },
         "image": {
           "light": "/assets/presentation/integrations-light.svg",
@@ -173,8 +173,8 @@
           "en": "Usage"
         },
         "body": {
-          "zh": "vendor 可选 claude-code、deepseek-coder、qwen-coder，但名称表示注册的解析器，不证明已直接兼容其所有原生会话格式。init 提供 pre-commit 钩子安装入口，当前审阅模式不阻断提交。",
-          "en": "vendor selects claude-code, deepseek-coder or qwen-coder parsers; the names do not prove compatibility with every native session format. init installs a pre-commit hook, while current review behavior does not block commits."
+          "zh": "vendor 可选 claude-code、deepseek-coder、qwen-coder，但名称表示注册的解析器，不证明已直接兼容其所有原生会话格式。init 通过 git 解析 hooks 目录（linked worktree 也写入公共 hooks 目录）并安装 pre-commit 钩子，提交时列出未审阅的 agent 区域且从不阻断提交。",
+          "en": "vendor selects claude-code, deepseek-coder or qwen-coder parsers; the names do not prove compatibility with every native session format. init resolves the hooks directory through git (writing to the common hooks directory in a linked worktree) and installs a pre-commit hook that lists unreviewed agent regions at commit time without blocking commits."
         }
       },
       {
@@ -183,8 +183,8 @@
           "en": "Configuration"
         },
         "body": {
-          "zh": "`--dir` 指定仓库，`--from` 指向事件日志，`--vendor` 选择解析器。stamp 检查 HEAD 后的已暂存与未暂存修改；侧车中的 commit_sha 表示 diff 基线。重新盖章时保留新 diff 未覆盖区域的既有审阅状态，被新 diff 覆盖的行从保留区域中裁掉。",
-          "en": "`--dir` selects the repository, `--from` selects events and `--vendor` selects a parser. stamp inspects staged and unstaged changes against HEAD; commit_sha in the sidecar identifies the diff base. Restamping preserves review state for regions the new diff does not cover and trims the covered lines out of the retained regions."
+          "zh": "`--dir` 指定仓库，`--from` 指向事件日志，`--vendor` 选择解析器。stamp 检查 HEAD 后的已暂存与未暂存修改、未跟踪新文件及无提交仓库中的已暂存内容；侧车中的 commit_sha 表示 diff 基线。重新盖章时保留新 diff 未覆盖区域的既有记录与审阅状态，插入导致行号移动时按 diff 偏移换算到新坐标，被新 diff 覆盖的行从保留区域中裁掉；侧车无法解析时 stamp 直接报错并保持原文件不变。",
+          "en": "`--dir` selects the repository, `--from` selects events and `--vendor` selects a parser. stamp inspects staged and unstaged changes against HEAD, untracked new files and staged content in a repo with no commits yet; commit_sha in the sidecar identifies the diff base. Restamping retains prior regions the new diff does not cover with their review state, translates them through the diff offsets when insertions shift line numbers, and trims covered lines out of retained regions; an unparseable sidecar makes stamp fail without changing the file."
         }
       }
     ]
@@ -248,11 +248,15 @@
       "en": "The unit is a diff hunk (zero context, exactly the changed lines); this is not independent authorship proof for every character."
     },
     {
-      "zh": "可读但无法识别的日志会让 hunk 默认 human，不能把该标签当作已验证的人类作者；`--from` 路径无法打开时 stamp 直接报错，不改动侧车。",
-      "en": "A readable log with no recognisable events lets hunks default to human, and that label does not establish verified human authorship; an unopenable `--from` path makes stamp fail without touching the sidecar."
+      "zh": "可读但无法识别的日志会让 hunk 默认 human，不能把该标签当作已验证的人类作者；`--from` 路径无法打开或完整读取（不存在、目录、读取错误）时 stamp 直接报错，不改动侧车。",
+      "en": "A readable log with no recognisable events lets hunks default to human, and that label does not establish verified human authorship; a `--from` path that cannot be opened or read to completion (missing, a directory, a read error) makes stamp fail without touching the sidecar."
+    },
+    {
+      "zh": "侧车 `.provmark.json` 无法解析时 stamp 直接报错，不覆盖已有记录。",
+      "en": "An unparseable `.provmark.json` makes stamp fail without overwriting recorded provenance."
     }
   ],
   "footer": {
-    "tag": "0.4.0 · Go 1.24+ / Git · MIT"
+    "tag": "0.5.0 · Go 1.24+ / Git · MIT"
   }
 }

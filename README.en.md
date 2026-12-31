@@ -9,7 +9,7 @@
 
 **Mark Git diff regions using supplied agent edit logs, display provenance beside blame and persist review state.**
 
-`v0.4.0` · `Go 1.24+ / Git` · [MIT](LICENSE)
+`v0.5.0` · `Go 1.24+ / Git` · [MIT](LICENSE)
 
 [Website](https://provmark.lei6393.com) · [Demo record](docs/demo-results.json)
 
@@ -56,9 +56,9 @@ Complete inputs and execution steps are included in the commands above and the [
 ./bin/provmark stamp --from events.jsonl --vendor claude-code --dir .
 ./bin/provmark blame app.go --dir .
 ./bin/provmark review --dir .
-./bin/provmark review --mark app.go:15-17 --dir .
+./bin/provmark review --mark app.go:18-18 --dir .
 ```
-Each event is `{"file":"app.go","start_line":15,"end_line":17,"session_id":"session-1","vendor":"claude-code"}`. Ranges use one-based inclusive lines in the current file. Choose mark ranges from actual review output.
+Each event is `{"file":"app.go","start_line":18,"end_line":18,"session_id":"session-1","vendor":"claude-code"}`. Ranges use one-based inclusive lines in the current file. Choose mark ranges from actual review output.
 
 ## Recorded demo
 
@@ -76,10 +76,10 @@ Two hunks are marked human and agent; the latter’s unreviewed count changes fr
 ```text
 $ python3 examples/presentation-demo.py
 1 unreviewed agent region(s):
-  example.py:13-16  claude-code synthetic-agent
+  example.py:16-16  claude-code synthetic-agent
 
 review with: provmark review --mark <file>:<start>-<end>
-marked 1 agent region(s) reviewed in example.py:13-16
+marked 1 agent region(s) reviewed in example.py:16-16
 no unreviewed agent regions — clean to commit
 {
   "human_hunks": 1,
@@ -95,23 +95,24 @@ no unreviewed agent regions — clean to commit
   <source media="(max-width: 640px) and (prefers-color-scheme: dark)" srcset="assets/presentation/integrations-mobile-dark.svg">
   <source media="(max-width: 640px)" srcset="assets/presentation/integrations-mobile-light.svg">
   <source media="(prefers-color-scheme: dark)" srcset="assets/presentation/integrations-dark.svg">
-  <img src="assets/presentation/integrations-light.svg" width="1000" alt="vendor selects claude-code, deepseek-coder or qwen-coder parsers; the names do not prove compatibility with every native session format. init installs a pre-commit hook that lists unreviewed agent regions at commit time and never blocks commits.">
+  <img src="assets/presentation/integrations-light.svg" width="1000" alt="vendor selects claude-code, deepseek-coder or qwen-coder parsers; the names do not prove compatibility with every native session format. init resolves the hooks directory through git (writing to the common hooks directory in a linked worktree) and installs a pre-commit hook that lists unreviewed agent regions at commit time and never blocks commits.">
 </picture>
 
-vendor selects claude-code, deepseek-coder or qwen-coder parsers; the names do not prove compatibility with every native session format. init installs a pre-commit hook that lists unreviewed agent regions at commit time and never blocks commits.
+vendor selects claude-code, deepseek-coder or qwen-coder parsers; the names do not prove compatibility with every native session format. init resolves the hooks directory through git (writing to the common hooks directory in a linked worktree) and installs a pre-commit hook that lists unreviewed agent regions at commit time and never blocks commits.
 
 
 
 ## Configuration
 
-`--dir` selects the repository, `--from` selects events and `--vendor` selects a parser. stamp covers staged and unstaged changes against HEAD, untracked new files, and staged content in a repo with no commits yet; commit_sha in the sidecar identifies the diff base. Restamping retains prior regions the new diff does not supersede, together with their review state, so committed regions keep their attribution in blame; the lines the new diff re-stamps are trimmed out of a retained region (and a fully re-stamped region is replaced), so blame and review reach the same conclusion from one sidecar.
+`--dir` selects the repository, `--from` selects events and `--vendor` selects a parser. stamp covers staged and unstaged changes against HEAD, untracked new files, and staged content in a repo with no commits yet; commit_sha in the sidecar identifies the diff base. Restamping retains prior regions the new diff does not supersede, together with their review state, so committed regions keep their attribution in blame; when insertions shift line numbers, retained regions are translated through the diff offsets into the new coordinates; the lines the new diff re-stamps are trimmed out of a retained region (and a fully re-stamped region is replaced), so blame and review reach the same conclusion from one sidecar. If the sidecar cannot be parsed or read, stamp fails and leaves the file untouched.
 
 ## Roadmap and scope
 
 Stamping, blame display, persistent review marks and a commit-time warning about unreviewed agent regions are implemented. Stronger native-log adapters require further validation. Cryptographic provenance proof and blocking commits are outside current capability.
 
 - The unit is a diff hunk (zero context, exactly the changed lines); this is not independent authorship proof for every character.
-- A readable log with no recognisable events lets hunks default to human, and that label does not establish verified human authorship; an unopenable `--from` path makes stamp fail without touching the sidecar.
+- A readable log with no recognisable events lets hunks default to human, and that label does not establish verified human authorship; a `--from` path that cannot be opened or read to completion (missing, a directory, a read error) makes stamp fail without touching the sidecar.
+- An unparseable `.provmark.json` makes stamp fail without overwriting recorded provenance.
 
 ![Terminal recording](assets/demo.gif) · [Recording script](docs/demo.tape)
 

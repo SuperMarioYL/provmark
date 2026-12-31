@@ -32,7 +32,7 @@ git config user.email "you@example.com"
 git config user.name "You"
 
 # 1. Baseline: a small Go file. The two functions are separated by a ~10-line
-#    unchanged block so the later human and agent edits (lines 4 and 16) sit
+#    unchanged block so the later human and agent edits (lines 4 and 18) sit
 #    far enough apart that `git diff` emits TWO hunks, not one — which is the
 #    only way provmark can stamp one hunk human and the other agent.
 cat > app.go <<'EOF'
@@ -65,8 +65,8 @@ git add app.go
 git commit -qm "baseline"
 
 # 2. Mixed session: a HUMAN edits humanFn (line 4), an AGENT edits agentFn
-#    (line 17). The two changes are ~12 unchanged lines apart, so `git diff -U0`
-#    produces two hunks — hunk 1 (human, line 4) and hunk 2 (agent, line 17).
+#    (line 18). The two changes are ~12 unchanged lines apart, so `git diff -U0`
+#    produces two hunks — hunk 1 (human, line 4) and hunk 2 (agent, line 18).
 #    git blame collapses both into one committer ("You"); provmark splits them
 #    by author-kind — the field git's data model lacks.
 cat > app.go <<'EOF'
@@ -97,15 +97,15 @@ func main() {
 EOF
 
 # 3. The agent's session edit-event log (neutral JSONL contract provmark parses).
-#    Its range (lines 15-17) overlaps only the changed line 17, so with the
-#    zero-context diff exactly line 17 is marked agent; humanFn's edit has no
-#    event, so provmark stamps that hunk human. (schema_unverified: real agent
-#    logs differ; this fixture is what an adapter reconciles against.) The log
-#    lives OUTSIDE the fixture repo so untracked-file stamping sees exactly the
-#    two app.go hunks the demo narrates.
+#    Its range (line 18) matches the changed line, so with the zero-context diff
+#    exactly line 18 is marked agent; humanFn's edit has no event, so provmark
+#    stamps that hunk human. (schema_unverified: real agent logs differ; this
+#    fixture is what an adapter reconciles against.) The log lives OUTSIDE the
+#    fixture repo so untracked-file stamping sees exactly the two app.go hunks
+#    the demo narrates.
 SESSION_LOG="$DEMO-session.jsonl"
 cat > "$SESSION_LOG" <<EOF
-{"file":"app.go","start_line":15,"end_line":17,"session_id":"sess-abc","vendor":"claude-code"}
+{"file":"app.go","start_line":18,"end_line":18,"session_id":"sess-abc","vendor":"claude-code"}
 EOF
 
 echo
@@ -134,9 +134,9 @@ echo "=========================================================="
 
 echo
 echo "=========================================================="
-echo " 5. provmark review --mark app.go:15-17  — mark it reviewed"
+echo " 5. provmark review --mark app.go:18-18  — mark it reviewed"
 echo "=========================================================="
-"$BIN" review --mark app.go:15-17 --dir .
+"$BIN" review --mark app.go:18-18 --dir .
 
 echo
 echo "=========================================================="
