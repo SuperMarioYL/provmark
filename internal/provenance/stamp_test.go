@@ -277,6 +277,62 @@ func TestAccumulate_TrimsPriorStampPartiallyReStamped(t *testing.T) {
 	}
 }
 
+func TestAccumulate_RemapsRetainedRegionsOnInsertion(t *testing.T) {
+	// Regression (v0.5.0): a prior region the fresh diff does not touch was
+	// retained at its old HEAD coordinates, so after lines were inserted above it
+	// blame marked the wrong lines agent and the real agent lines lost
+	// attribution. The retained stamp must follow the lines it was stamped on.
+	prev := &ProvenanceMap{CommitSHA: "v1", Stamps: []Stamp{
+		{Region: Region{File: "a.go", Start: 5, End: 7}, AuthorKind: AuthorAgent, SessionID: "s1", AgentVendor: "claude-code", Reviewed: false, StampedAt: time.Now()},
+	}}
+	fresh := &ProvenanceMap{CommitSHA: "v2", Stamps: []Stamp{
+		{Region: Region{File: "a.go", Start: 1, End: 2}, AuthorKind: AuthorHuman, Reviewed: true, StampedAt: time.Now()},
+	}}
+	topInsert := []git.Hunk{{File: "a.go", OldStart: 0, OldCount: 0, StartLine: 1, EndLine: 2}}
+
+	got := Accumulate(prev, fresh, Remap{Hunks: topInsert, LineCounts: map[string]int{"a.go": 12}})
+	if len(got.Stamps) != 2 {
+		t.Fatalf("expected fresh + retained stamp, got %+v", got.Stamps)
+	}
+	want := Region{File: "a.go", Start: 7, End: 9}
+	if got.Stamps[1].Region != want {
+		t.Fatalf("retained region = %+v, want %+v", got.Stamps[1].Region, want)
+	}
+	if got.Stamps[1].AuthorKind != AuthorAgent || got.Stamps[1].SessionID != "s1" {
+		t.Fatalf("remapped stamp should keep its authorship: %+v", got.Stamps[1])
+	}
+
+	// Control: appending at the bottom shifts nothing, so 5-7 is retained as-is.
+	freshBottom := &ProvenanceMap{CommitSHA: "v2", Stamps: []Stamp{
+		{Region: Region{File: "a.go", Start: 11, End: 12}, AuthorKind: AuthorHuman, Reviewed: true, StampedAt: time.Now()},
+	}}
+	bottomAppend := []git.Hunk{{File: "a.go", OldStart: 10, OldCount: 0, StartLine: 11, EndLine: 12}}
+	got = Accumulate(prev, freshBottom, Remap{Hunks: bottomAppend, LineCounts: map[string]int{"a.go": 12}})
+	if len(got.Stamps) != 2 {
+		t.Fatalf("bottom append should keep the prior stamp, got %+v", got.Stamps)
+	}
+	if got.Stamps[1].Region != (Region{File: "a.go", Start: 5, End: 7}) {
+		t.Fatalf("bottom append must keep 5-7 unchanged, got %+v", got.Stamps[1].Region)
+	}
+}
+
+func TestAccumulate_DropsRetainedRegionMappedPastEOF(t *testing.T) {
+	// A new/untracked file's full-file hunk has no old side, so a prior stamp
+	// from an earlier stamp of that new file shifts by the whole file length.
+	// It has no lines left in the new file and must be dropped, not kept past EOF.
+	prev := &ProvenanceMap{CommitSHA: "v1", Stamps: []Stamp{
+		{Region: Region{File: "new.go", Start: 1, End: 2}, AuthorKind: AuthorAgent, SessionID: "s1", Reviewed: false, StampedAt: time.Now()},
+	}}
+	fresh := &ProvenanceMap{CommitSHA: "v2", Stamps: []Stamp{
+		{Region: Region{File: "new.go", Start: 1, End: 2}, AuthorKind: AuthorHuman, Reviewed: true, StampedAt: time.Now()},
+	}}
+	fullFile := []git.Hunk{{File: "new.go", OldStart: 0, OldCount: 0, StartLine: 1, EndLine: 2}}
+	got := Accumulate(prev, fresh, Remap{Hunks: fullFile, LineCounts: map[string]int{"new.go": 2}})
+	if len(got.Stamps) != 1 || got.Stamps[0].AuthorKind != AuthorHuman {
+		t.Fatalf("prior new-file stamp mapped past EOF must be dropped, got %+v", got.Stamps)
+	}
+}
+
 func TestNormalizeFile(t *testing.T) {
 	root := t.TempDir()
 	cases := []struct{ in, want string }{

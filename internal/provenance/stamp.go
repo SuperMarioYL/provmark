@@ -68,6 +68,55 @@ const (
 	AuthorAgent = "agent"
 )
 
+// Remap supplies Accumulate with the fresh diff's coordinate shift so retained
+// prior regions follow the lines they were stamped on. Hunks carries the fresh
+// hunks (whose old-side ranges give each file's old-to-new line offset);
+// LineCounts maps a file to its working-tree line count so regions translated
+// past EOF are dropped. A file absent from LineCounts is not EOF-checked.
+type Remap struct {
+	Hunks      []git.Hunk
+	LineCounts map[string]int
+}
+
+// translateRegion maps a prior region from the old (HEAD) line coordinates
+// into the new working-tree coordinates using the file's fresh hunks. Each
+// hunk shifts lines after its old-side range by its net line delta (new count
+// minus old count); a pure insertion's OldStart names the line it follows, so
+// a top insertion (OldStart 0, OldCount 0) shifts every old line. ok is false
+// when the region has no lines left in the new file: a region starting past
+// lineCount is dropped and one ending past it is clipped to EOF. A negative
+// lineCount means the new file's length is unknown.
+func translateRegion(r Region, hunks []git.Hunk, lineCount int) (Region, bool) {
+	startOffset, endOffset := 0, 0
+	for _, h := range hunks {
+		oldEnd := h.OldStart
+		if h.OldCount > 0 {
+			oldEnd = h.OldStart + h.OldCount - 1
+		}
+		delta := (h.EndLine - h.StartLine + 1) - h.OldCount
+		if r.Start > oldEnd {
+			startOffset += delta
+		}
+		if r.End > oldEnd {
+			endOffset += delta
+		}
+	}
+	start := r.Start + startOffset
+	end := r.End + endOffset
+	if lineCount >= 0 {
+		if start > lineCount {
+			return Region{}, false
+		}
+		if end > lineCount {
+			end = lineCount
+		}
+	}
+	if start < 1 || end < start {
+		return Region{}, false
+	}
+	return Region{File: r.File, Start: start, End: end}, true
+}
+
 // Build correlates the diff hunks against the agent edit-events and produces a
 // provenance map: each hunk becomes a Stamp, marked "agent" when an agent
 // edit-event overlaps it, otherwise "human". This is the edit-level split

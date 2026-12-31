@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+
+	"github.com/SuperMarioYL/provmark/internal/git"
 )
 
 // Load reads the `.provmark.json` sidecar from dir. A missing sidecar is the
@@ -76,17 +78,28 @@ func MergeReviewState(prev, next *ProvenanceMap) {
 // without it each re-stamp silently discards the regions earlier stamps
 // recorded, and provmark blame regresses to unknown on committed agent lines.
 //
-// A retained prior stamp is trimmed to the lines no fresh stamp of the same file
-// covers, and dropped entirely when that leaves nothing. Without the trimming a
-// partially re-stamped region stayed whole in the sidecar, so blame (which takes
-// the first covering stamp) and review (which iterates every stamp) disagreed
-// about the lines the fresh diff had just re-stamped.
-func Accumulate(prev, fresh *ProvenanceMap) *ProvenanceMap {
+// A retained prior stamp is translated from the old (HEAD) coordinates into
+// the new working-tree coordinates through the fresh diff's old-to-new line
+// offsets (when a Remap is supplied), then trimmed to the lines no fresh stamp
+// of the same file covers, and dropped entirely when that leaves nothing. Both
+// steps are needed for blame (which takes the first covering stamp) and review
+// (which iterates every stamp) to agree: after insertions above a committed
+// region, keeping the old coordinates misattributed human lines as agent, and a
+// partially re-stamped region stayed whole in the sidecar.
+func Accumulate(prev, fresh *ProvenanceMap, remaps ...Remap) *ProvenanceMap {
 	if fresh == nil {
 		return prev
 	}
 	if prev == nil {
 		return fresh
+	}
+	var remap Remap
+	if len(remaps) > 0 {
+		remap = remaps[0]
+	}
+	hunksByFile := make(map[string][]git.Hunk, len(remap.Hunks))
+	for _, h := range remap.Hunks {
+		hunksByFile[h.File] = append(hunksByFile[h.File], h)
 	}
 	freshByFile := make(map[string][]Region, len(fresh.Stamps))
 	for _, s := range fresh.Stamps {
@@ -94,7 +107,19 @@ func Accumulate(prev, fresh *ProvenanceMap) *ProvenanceMap {
 	}
 	out := &ProvenanceMap{CommitSHA: fresh.CommitSHA, Stamps: fresh.Stamps}
 	for _, s := range prev.Stamps {
-		for _, r := range subtractRegions(s.Region, freshByFile[s.Region.File]) {
+		region := s.Region
+		if hunks := hunksByFile[region.File]; len(hunks) > 0 {
+			lineCount := -1
+			if n, ok := remap.LineCounts[region.File]; ok {
+				lineCount = n
+			}
+			translated, keep := translateRegion(region, hunks, lineCount)
+			if !keep {
+				continue
+			}
+			region = translated
+		}
+		for _, r := range subtractRegions(region, freshByFile[region.File]) {
 			retained := s
 			retained.Region = r
 			out.Stamps = append(out.Stamps, retained)

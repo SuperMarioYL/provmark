@@ -20,13 +20,19 @@ import (
 )
 
 // Hunk is a contiguous changed region in the new (post-change) version of a
-// file, as reported by `git diff`. Start and End are 1-based line numbers in
-// the new file, End inclusive. A hunk with Start==0 means the file was added
-// with no lines (e.g. mode-only change); callers should skip such regions.
+// file, as reported by `git diff`. StartLine and EndLine are 1-based line
+// numbers in the new file, End inclusive. OldStart and OldCount carry the
+// old-side range from the same @@ header so callers can derive how lines
+// shifted between the old (HEAD) and new working-tree coordinates; a new file
+// or untracked full-file hunk has an empty old side (OldStart 0, OldCount 0).
+// A hunk with StartLine==0 means the file was added with no lines (e.g.,
+// mode-only change); callers should skip such regions.
 type Hunk struct {
 	File      string
 	StartLine int
 	EndLine   int
+	OldStart  int
+	OldCount  int
 }
 
 // BlameLine is one line of a file annotated with the commit git blames it on.
@@ -41,7 +47,7 @@ type BlameLine struct {
 
 // hunkHeaderRe matches the `@@ -l,s +l,s @@` unified-diff hunk header. Counts
 // are optional (a single line is shown as `@@ -l +l @@`).
-var hunkHeaderRe = regexp.MustCompile(`^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@`)
+var hunkHeaderRe = regexp.MustCompile(`^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@`)
 
 // ParseDiff parses `git diff` unified output into per-file hunks keyed on the
 // new-file line ranges. It tracks the current file across `diff --git`,
@@ -70,7 +76,7 @@ func ParseDiff(diffText string) ([]Hunk, error) {
 			}
 		case strings.HasPrefix(line, "@@ "):
 			hunksSeen = true
-			start, end, ok := parseHunkHeader(line)
+			oldStart, oldCount, start, end, ok := parseHunkHeader(line)
 			if !ok {
 				continue
 			}
@@ -80,7 +86,13 @@ func ParseDiff(diffText string) ([]Hunk, error) {
 			if file == "" {
 				return nil, fmt.Errorf("git: hunk header before file path: %q", line)
 			}
-			hunks = append(hunks, Hunk{File: file, StartLine: start, EndLine: end})
+			hunks = append(hunks, Hunk{
+				File:      file,
+				StartLine: start,
+				EndLine:   end,
+				OldStart:  oldStart,
+				OldCount:  oldCount,
+			})
 		}
 	}
 	if err := scanner.Err(); err != nil {
@@ -109,23 +121,29 @@ func parseHeaderPath(line string) string {
 	return unquotePath(rest)
 }
 
-// parseHunkHeader returns the new-file (1-based, inclusive) range of a hunk.
-// ok is false when the line is not a parseable hunk header or the new count is
-// zero (no added/ context lines on the new side — nothing to stamp).
-func parseHunkHeader(line string) (start, end int, ok bool) {
+// parseHunkHeader returns the old-side start/count and the new-file (1-based,
+// inclusive) range of a hunk. ok is false when the line is not a parseable hunk
+// header or the new count is zero (no added/ context lines on the new side —
+// nothing to stamp).
+func parseHunkHeader(line string) (oldStart, oldCount, start, end int, ok bool) {
 	m := hunkHeaderRe.FindStringSubmatch(line)
 	if m == nil {
-		return 0, 0, false
+		return 0, 0, 0, 0, false
 	}
-	start, _ = strconv.Atoi(m[2])
+	oldStart, _ = strconv.Atoi(m[1])
+	oldCount = 1
+	if m[2] != "" {
+		oldCount, _ = strconv.Atoi(m[2])
+	}
+	start, _ = strconv.Atoi(m[3])
 	count := 1
-	if m[3] != "" {
-		count, _ = strconv.Atoi(m[3])
+	if m[4] != "" {
+		count, _ = strconv.Atoi(m[4])
 	}
 	if count == 0 {
-		return 0, 0, false
+		return oldStart, oldCount, 0, 0, false
 	}
-	return start, start + count - 1, true
+	return oldStart, oldCount, start, start + count - 1, true
 }
 
 // unquotePath reverses git's octal-quoting of paths with spaces/special chars
@@ -211,6 +229,14 @@ func UntrackedHunks(dir string) ([]Hunk, error) {
 		hunks = append(hunks, Hunk{File: name, StartLine: 1, EndLine: n})
 	}
 	return hunks, nil
+}
+
+// LineCount reports the number of lines in file under dir using git's diff
+// convention (newline-terminated lines plus one for a final unterminated line).
+// Callers use it to know the working tree's new-side EOF when remapping prior
+// regions through a diff's old-to-new line shift.
+func LineCount(dir, file string) (int, error) {
+	return lineCount(filepath.Join(dir, file))
 }
 
 // lineCount counts lines the way git's diff side does: newline-terminated

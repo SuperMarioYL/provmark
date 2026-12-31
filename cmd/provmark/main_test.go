@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -343,6 +344,64 @@ func TestStamp_TrimmedPriorRegionAgreesWithBlame(t *testing.T) {
 	}
 	if strings.Contains(review, "a.go:1-5") {
 		t.Fatalf("review must not claim the human-rewritten lines 1-3:\n%s", review)
+	}
+}
+
+func TestStamp_RestampAfterTopInsertionAgreesWithBlame(t *testing.T) {
+	// Regression (v0.5.0): after lines were inserted above a committed agent
+	// region, the retained stamp kept its old HEAD coordinates, so blame marked
+	// human baseline lines as agent and the real agent lines lost attribution.
+	dir := newTestRepo(t)
+	// Baseline a.go has 10 human lines, stamped so the sidecar carries their
+	// authorship before the agent edit.
+	writeFile(t, dir, "a.go", "l1\nl2\nl3\nl4\nl5\nl6\nl7\nl8\nl9\nl10\n")
+	runStampCmd(t, dir, "")
+	runGit(t, dir, "add", "-A")
+	runGit(t, dir, "commit", "-q", "-m", "baseline")
+
+	// The agent rewrites lines 5-7.
+	writeFile(t, dir, "a.go", "l1\nl2\nl3\nl4\nA5\nA6\nA7\nl8\nl9\nl10\n")
+	log := writeEvents(t, `{"file":"a.go","start_line":5,"end_line":7,"session_id":"s1"}`)
+	runStampCmd(t, dir, log)
+	runGit(t, dir, "add", "-A")
+	runGit(t, dir, "commit", "-q", "-m", "agent edit")
+
+	// A human inserts two lines at the top: the agent region moves to 7-9.
+	writeFile(t, dir, "a.go", "new1\nnew2\nl1\nl2\nl3\nl4\nA5\nA6\nA7\nl8\nl9\nl10\n")
+	runStampCmd(t, dir, "")
+
+	review := runReviewCmd(t, dir)
+	if !strings.Contains(review, "a.go:7-9") {
+		t.Fatalf("review should flag the remapped agent lines 7-9:\n%s", review)
+	}
+	if strings.Contains(review, "a.go:5-7") {
+		t.Fatalf("review must not keep the stale 5-7 coordinates:\n%s", review)
+	}
+
+	var blameOut bytes.Buffer
+	if err := runBlame(dir, "a.go", &blameOut); err != nil {
+		t.Fatalf("runBlame: %v", err)
+	}
+	kinds := make(map[int]string)
+	for _, line := range strings.Split(blameOut.String(), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 2 {
+			continue
+		}
+		n, err := strconv.Atoi(fields[0])
+		if err != nil {
+			continue
+		}
+		kinds[n] = fields[1]
+	}
+	for line := 1; line <= 12; line++ {
+		want := "human"
+		if line >= 7 && line <= 9 {
+			want = "agent"
+		}
+		if kinds[line] != want {
+			t.Fatalf("blame line %d = %q, want %q\n%s", line, kinds[line], want, blameOut.String())
+		}
 	}
 }
 

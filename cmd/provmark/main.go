@@ -194,7 +194,10 @@ func runStamp(dir, from, vendor string, stdout, stderr io.Writer) error {
 	pm := provenance.Build(git.HeadSHA(absDir), hunks, events)
 	agentCount, humanCount := countByKind(pm)
 	provenance.MergeReviewState(prev, pm)
-	pm = provenance.Accumulate(prev, pm)
+	pm = provenance.Accumulate(prev, pm, provenance.Remap{
+		Hunks:      hunks,
+		LineCounts: workingLineCounts(absDir, hunks),
+	})
 	if err := provenance.Save(absDir, pm); err != nil {
 		return err
 	}
@@ -308,6 +311,24 @@ func withoutSidecar(hunks []git.Hunk) []git.Hunk {
 		}
 	}
 	return out
+}
+
+// workingLineCounts maps each file touched by hunks to its working-tree line
+// count, so Accumulate can drop retained prior regions remapped past EOF. An
+// unreadable file counts as empty.
+func workingLineCounts(dir string, hunks []git.Hunk) map[string]int {
+	counts := make(map[string]int)
+	for _, h := range hunks {
+		if _, seen := counts[h.File]; seen {
+			continue
+		}
+		n, err := git.LineCount(dir, h.File)
+		if err != nil {
+			n = 0
+		}
+		counts[h.File] = n
+	}
+	return counts
 }
 
 // ensureGit verifies dir is inside a git repo and returns a clear error otherwise.

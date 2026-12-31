@@ -28,8 +28,8 @@ index 1234567..89abcde 100644
 		t.Fatalf("ParseDiff: %v", err)
 	}
 	want := []Hunk{
-		{File: "main.go", StartLine: 3, EndLine: 9},
-		{File: "main.go", StartLine: 15, EndLine: 16},
+		{File: "main.go", StartLine: 3, EndLine: 9, OldStart: 3, OldCount: 4},
+		{File: "main.go", StartLine: 15, EndLine: 16, OldStart: 12, OldCount: 3},
 	}
 	if !reflect.DeepEqual(hunks, want) {
 		t.Fatalf("got %+v, want %+v", hunks, want)
@@ -116,9 +116,30 @@ index 01f84f8..cb5a892 100644
 		t.Fatalf("ParseDiff: %v", err)
 	}
 	want := []Hunk{
-		{File: "a.go", StartLine: 2, EndLine: 2},
-		{File: "a.go", StartLine: 10, EndLine: 10},
+		{File: "a.go", StartLine: 2, EndLine: 2, OldStart: 2, OldCount: 1},
+		{File: "a.go", StartLine: 10, EndLine: 10, OldStart: 10, OldCount: 1},
 	}
+	if !reflect.DeepEqual(hunks, want) {
+		t.Fatalf("got %+v, want %+v", hunks, want)
+	}
+}
+
+func TestParseDiff_RecordsOldSideRange(t *testing.T) {
+	// A hunk header carries both sides; the old-side range is what lets
+	// provenance translate retained prior regions through an insertion's line
+	// shift (old 5-7 becomes new 7-9 after two lines are inserted at the top).
+	diff := `diff --git a/a.go b/a.go
+--- a/a.go
++++ b/a.go
+@@ -5,3 +7,3 @@
+-old
++new
+`
+	hunks, err := ParseDiff(diff)
+	if err != nil {
+		t.Fatalf("ParseDiff: %v", err)
+	}
+	want := []Hunk{{File: "a.go", StartLine: 7, EndLine: 9, OldStart: 5, OldCount: 3}}
 	if !reflect.DeepEqual(hunks, want) {
 		t.Fatalf("got %+v, want %+v", hunks, want)
 	}
@@ -192,7 +213,7 @@ func TestDiff_ZeroContextCoversOnlyChangedLines(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Diff: %v", err)
 	}
-	want := []Hunk{{File: "a.go", StartLine: 5, EndLine: 5}}
+	want := []Hunk{{File: "a.go", StartLine: 5, EndLine: 5, OldStart: 5, OldCount: 1}}
 	if !reflect.DeepEqual(hunks, want) {
 		t.Fatalf("got %+v, want %+v (context lines must not be stamped)", hunks, want)
 	}
@@ -217,8 +238,8 @@ func TestDiff_ZeroContextSeparateHunksForDistantEdits(t *testing.T) {
 		t.Fatalf("Diff: %v", err)
 	}
 	want := []Hunk{
-		{File: "a.go", StartLine: 2, EndLine: 2},
-		{File: "a.go", StartLine: 6, EndLine: 6},
+		{File: "a.go", StartLine: 2, EndLine: 2, OldStart: 2, OldCount: 1},
+		{File: "a.go", StartLine: 6, EndLine: 6, OldStart: 6, OldCount: 1},
 	}
 	if !reflect.DeepEqual(hunks, want) {
 		t.Fatalf("got %+v, want %+v", hunks, want)
