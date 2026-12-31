@@ -156,8 +156,8 @@
           "light": "/assets/presentation/integrations-light.svg",
           "dark": "/assets/presentation/integrations-dark.svg",
           "alt": {
-            "zh": "vendor 可选 claude-code、deepseek-coder、qwen-coder，但名称表示注册的解析器，不证明已直接兼容其所有原生会话格式。init 提供 pre-commit 钩子安装入口，当前审阅模式不阻断提交。",
-            "en": "vendor selects claude-code, deepseek-coder or qwen-coder parsers; the names do not prove compatibility with every native session format. init installs a pre-commit hook, while current review behavior does not block commits."
+            "zh": "vendor 可选 claude-code、deepseek-coder、qwen-coder，但名称表示注册的解析器，不证明已直接兼容其所有原生会话格式。init 通过 git 解析 hooks 目录（linked worktree 也写入公共 hooks 目录）并安装 pre-commit 钩子：提交时列出未审阅的 agent 区域，且从不阻断提交。",
+            "en": "vendor selects claude-code, deepseek-coder or qwen-coder parsers; the names do not prove compatibility with every native session format. init resolves the hooks directory through git (writing to the common hooks directory in a linked worktree) and installs a pre-commit hook that lists unreviewed agent regions at commit time and never blocks commits."
           },
           "mobile": {
             "light": "/assets/presentation/integrations-mobile-light.svg",
@@ -173,9 +173,10 @@
           "en": "Usage"
         },
         "body": {
-          "zh": "vendor 可选 claude-code、deepseek-coder、qwen-coder，但名称表示注册的解析器，不证明已直接兼容其所有原生会话格式。init 通过 git 解析 hooks 目录（linked worktree 也写入公共 hooks 目录）并安装 pre-commit 钩子，提交时列出未审阅的 agent 区域且从不阻断提交。",
-          "en": "vendor selects claude-code, deepseek-coder or qwen-coder parsers; the names do not prove compatibility with every native session format. init resolves the hooks directory through git (writing to the common hooks directory in a linked worktree) and installs a pre-commit hook that lists unreviewed agent regions at commit time without blocking commits."
-        }
+          "zh": "实际输入事件每行格式为 `{\"file\":\"app.go\",\"start_line\":18,\"end_line\":18,\"session_id\":\"session-1\",\"vendor\":\"claude-code\"}`。范围为当前文件的一起始、包含结尾的行号；根据 review 的实际输出选择 mark 区间。",
+          "en": "Each event is `{\"file\":\"app.go\",\"start_line\":18,\"end_line\":18,\"session_id\":\"session-1\",\"vendor\":\"claude-code\"}`. Ranges use one-based inclusive lines in the current file. Choose mark ranges from actual review output."
+        },
+        "code": "./bin/provmark stamp --from events.jsonl --vendor claude-code --dir .\n./bin/provmark blame app.go --dir .\n./bin/provmark review --dir .\n./bin/provmark review --mark app.go:18-18 --dir ."
       },
       {
         "title": {
@@ -183,8 +184,8 @@
           "en": "Configuration"
         },
         "body": {
-          "zh": "`--dir` 指定仓库，`--from` 指向事件日志，`--vendor` 选择解析器。stamp 检查 HEAD 后的已暂存与未暂存修改、未跟踪新文件及无提交仓库中的已暂存内容；侧车中的 commit_sha 表示 diff 基线。重新盖章时保留新 diff 未覆盖区域的既有记录与审阅状态，插入导致行号移动时按 diff 偏移换算到新坐标，被新 diff 覆盖的行从保留区域中裁掉；侧车无法解析时 stamp 直接报错并保持原文件不变。",
-          "en": "`--dir` selects the repository, `--from` selects events and `--vendor` selects a parser. stamp inspects staged and unstaged changes against HEAD, untracked new files and staged content in a repo with no commits yet; commit_sha in the sidecar identifies the diff base. Restamping retains prior regions the new diff does not cover with their review state, translates them through the diff offsets when insertions shift line numbers, and trims covered lines out of retained regions; an unparseable sidecar makes stamp fail without changing the file."
+          "zh": "`--dir` 指定仓库，`--from` 指向事件日志，`--vendor` 选择解析器。stamp 检查 HEAD 后的已暂存与未暂存修改、未跟踪新文件及无提交仓库中的已暂存内容；侧车中的 commit_sha 表示 diff 基线。重新盖章时保留新 diff 未覆盖区域的既有记录与审阅状态，插入导致行号移动时按 diff 偏移换算到新坐标，被新 diff 覆盖的行从保留区域中裁掉；侧车无法解析或读取时 stamp 直接报错并保持原文件不变。",
+          "en": "`--dir` selects the repository, `--from` selects events and `--vendor` selects a parser. stamp inspects staged and unstaged changes against HEAD, untracked new files and staged content in a repo with no commits yet; commit_sha in the sidecar identifies the diff base. Restamping retains prior regions the new diff does not cover with their review state, translates them through the diff offsets when insertions shift line numbers, and trims covered lines out of retained regions; a sidecar that cannot be parsed or read makes stamp fail without changing the file."
         }
       }
     ]
